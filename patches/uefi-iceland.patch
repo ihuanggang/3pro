@@ -1,0 +1,91 @@
+diff --git a/BootShim/BootShim.S b/BootShim/BootShim.S
+index ccb8975567c456a4d13cae642845cf13b7d85f9f..b79187be168270a9bb2870a1550dcbcd0d0257bf 100644
+--- a/BootShim/BootShim.S
++++ b/BootShim/BootShim.S
+@@ -31,6 +31,32 @@ _CopyLoop:
+   ldr   x5, =FD_BASE
+ 
+ _Entry:
++#if FD_BASE == 0xC6900000 && FD_SIZE == 0x300000 && REQUIRES_KERNEL_HEADER == 1
++  /* Iceland: pass only the part included in the ARM64 image_size.
++   * Keep x0 (ABL's FDT) intact. Disable the older raw-FAT pointer and
++   * clear the descriptor on every boot, including an empty transport. */
++  ldr   x11, =(FD_BASE + FD_SIZE)
++  stp   xzr, xzr, [x11]
++  stp   xzr, xzr, [x11, #16]
++  str   xzr, [x11, #32]
++  adr   x13, _Head
++  ldr   x14, [x13, #16]
++  ldr   x12, =FD_SIZE
++  add   x12, x1, x12
++  sub   x15, x12, x13
++  subs  x14, x14, x15
++  b.ls  _Publish
++  ldr   x15, =0x06000000
++  cmp   x14, x15
++  b.hi  _Publish
++  stp   x12, x14, [x11, #24]
++  ldr   x15, =0x314B44524E584E55
++  str   x15, [x11, #16]
++_Publish:
++  dc    cvac, x11
++  add   x12, x11, #32
++  dc    cvac, x12
++#else
+   /* Record physical address right after FD (_Payload + FD_SIZE) at FD_BASE + FD_SIZE (0xC6C00000) for optional embedded FAT payload */
+   ldr   x11, =FD_BASE
+   ldr   x12, =FD_SIZE
+@@ -38,6 +64,7 @@ _Entry:
+   add   x12, x1, x12
+   str   x12, [x11]
+   dc    cvac, x11
++#endif
+ 
+   /* Publish the copied instructions before executing them. */
+   dsb   sy
+@@ -66,6 +93,10 @@ _Dead:
+ 
+ .text
+ .ltorg
++#if FD_BASE == 0xC6900000 && FD_SIZE == 0x300000
++.balign 4096
++#else
+ .align 4
++#endif
+ 
+ _Payload:
+diff --git a/Platforms/OnePlus/icelandPkg/Library/MemoryMapLib/MemoryMapLib.c b/Platforms/OnePlus/icelandPkg/Library/MemoryMapLib/MemoryMapLib.c
+index 8087bd5e1c6b2be5fa93c1822d0ac307c23d9f77..1b616ae1728dc9cce919d027ae080b1dc9af7f2e 100644
+--- a/Platforms/OnePlus/icelandPkg/Library/MemoryMapLib/MemoryMapLib.c
++++ b/Platforms/OnePlus/icelandPkg/Library/MemoryMapLib/MemoryMapLib.c
+@@ -1,10 +1,10 @@
+ #include <Library/MemoryMapLib.h>
+ 
+ /*
+- * OnePlus Pad 3 Pro (OPD2513 / OP6547L1, SM8850P / canoe, 16 GB RAM).
++ * OnePlus Pad 3 Pro (OPD2513 / OP6547L1, SM8850P / canoe, 12 GB RAM).
+  *
+- * Every DDR reserved region below is verified against the live OPD2513 FDT dump:
+- *   evidence/phase0/live.dts & evidence/phase0/iomem.txt (2026-12-01).
++ * High DDR bounded by the OPD2513 12 GB capture.
++ *   Local FDT and iomem (2026-12-30).
+  */
+ STATIC
+ EFI_MEMORY_REGION_DESCRIPTOR
+@@ -48,13 +48,13 @@ gMemoryDescriptor[] = {
+   {"Display_Reserved",   0xFC800000, 0x02B00000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
+   {"LLCC_LPI",           0xFF800000, 0x00800000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+ 
+-  // High DDR Regions (64-bit, verified against OPD2513 iomem.txt & live.dts, 16 GB LPDDR5X)
++  // High DDR Regions (64-bit, verified against OPD2513 iomem.txt & live.dts, 12 GB LPDDR5X)
+   // 0x880000000..0x885FFFFFF (96 MiB) is lcp_dare_region; 0x886000000..0x8AF6FCFFF is clean System RAM (662.9 MiB)
+   {"High_RAM_Low1",      0x886000000ULL, 0x0296F0000ULL, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+   // 0x8B0000000..0x8B64FFFFF is clean System RAM (101 MiB)
+   {"High_RAM_Low2",      0x8B0000000ULL, 0x006500000ULL, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+-  // 0x8C0000000..0xBFFDA0000 (13309.6 MiB, leaves 124 KiB margin below 0xBFFDBF000 firmware reserve)
+-  {"High_RAM",           0x8C0000000ULL, 0x33FDA0000ULL, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  // End exclusive 0xAE0000000. Do not hand top 512 MiB to the allocator.
++  {"High_RAM",           0x8C0000000ULL, 0x220000000ULL, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+ 
+   // Other Memory Regions
+   {"IMEM_Cookie_Base",   0x14680000, 0x00001000, AddDev, MMAP_IO, INITIALIZED, Conv,   NS_DEVICE},

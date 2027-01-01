@@ -1,0 +1,193 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Antigravity <antigravity@local>
+Date: Thu, 31 Dec 2026 17:20:00 +0800
+Subject: [PATCH] DarwinBoot: forward firmware FDT Gunyah RM queues to ADT /chosen
+
+Reads /hypervisor/<gunyah-resource-manager> (reg 16 B + interrupts 24 B) from
+Qualcomm's runtime firmware FDT and writes it into the pre-allocated 40-byte
+/chosen/gunyah-resource-manager ADT slot so XNU's Gunyah driver can talk to
+EL2 Resource Manager without needing raw FDT access.
+
+Adapted from onepluspad-2pro-macos d291f86f for UniXNU DarwinBoot on OPD2513.
+
+---
+--- a/drivers/DarwinBoot/DarwinBootPkg/Driver/LoaderInputs.h
++++ b/drivers/DarwinBoot/DarwinBootPkg/Driver/LoaderInputs.h
+@@ -1154,4 +1154,116 @@
+   return Total;
+ }
+ 
++// The 40-byte Gunyah Resource Manager handoff copied from firmware FDT /hypervisor
++// into ADT /chosen/gunyah-resource-manager: 16 B reg (TX/RX 64-bit caps) + 24 B interrupts (2x 3-cell SPIs).
++#define DARWIN_GUNYAH_RM_BYTES  40U
++
++STATIC
++BOOLEAN
++DarwinFdtListHas (CONST UINT8 *Data, UINT32 Length, CONST CHAR8 *Wanted, UINTN WantedSize)
++{
++  UINT32  Pos;
++
++  if ((Data == NULL) || (WantedSize == 0)) { return FALSE; }
++  for (Pos = 0; Pos < Length; ) {
++    UINT32  Start = Pos;
++    while ((Pos < Length) && (Data[Pos] != 0)) { Pos++; }
++    if ((Pos < Length) && ((Pos - Start + 1U) == WantedSize) &&
++        (CompareMem (Data + Start, Wanted, WantedSize) == 0)) {
++      return TRUE;
++    }
++    if (Pos < Length) { Pos++; }
++  }
++  return FALSE;
++}
++
++STATIC
++BOOLEAN
++DarwinFdtGunyahRm (CONST UINT8 *Fdt, UINT8 Out[DARWIN_GUNYAH_RM_BYTES])
++{
++  UINT32       Total;
++  UINT32       StructOffset;
++  UINT32       StructSize;
++  UINT32       StringsOffset;
++  UINT32       StringsSize;
++  UINT32       Offset;
++  UINT32       Token;
++  UINT32       Length;
++  UINT32       Name;
++  UINT32       Depth;
++  BOOLEAN      InHypervisor;
++  BOOLEAN      Match;
++  CONST UINT8  *Struct;
++  CONST UINT8  *Reg;
++  CONST UINT8  *Interrupts;
++
++  if ((Fdt == NULL) || (Out == NULL) || (DarwinBe32 (Fdt) != 0xD00DFEED)) { return FALSE; }
++  Total = DarwinBe32 (Fdt + 4);
++  StructOffset = DarwinBe32 (Fdt + 8);
++  StringsOffset = DarwinBe32 (Fdt + 12);
++  StringsSize = DarwinBe32 (Fdt + 32);
++  StructSize = DarwinBe32 (Fdt + 36);
++  if ((Total < 40) || (Total > DARWIN_FDT_LIMIT) || (DarwinBe32 (Fdt + 20) < 17) || (DarwinBe32 (Fdt + 24) > 17) ||
++      (StructOffset < 40) || (StructOffset & 3) || (StructOffset > Total) || (StructSize > Total - StructOffset) ||
++      (StringsOffset < 40) || (StringsOffset > Total) || (StringsSize > Total - StringsOffset)) { return FALSE; }
++
++  Struct = Fdt + StructOffset;
++  Depth = 0;
++  InHypervisor = FALSE;
++  Match = FALSE;
++  Reg = NULL;
++  Interrupts = NULL;
++
++  for (Offset = 0; StructSize - Offset >= 4; ) {
++    Token = DarwinBe32 (Struct + Offset);
++    Offset += 4;
++    if (Token == 4) { continue; }
++    if (Token == 1) {
++      Name = Offset;
++      while ((Offset < StructSize) && (Struct[Offset] != 0)) { Offset++; }
++      if (Offset >= StructSize) { return FALSE; }
++      Depth++;
++      if (Depth == 2) {
++        InHypervisor = ((Offset - Name == 10) && (CompareMem (Struct + Name, "hypervisor", 10) == 0));
++      } else if ((Depth == 3) && InHypervisor) {
++        Match = FALSE;
++        Reg = NULL;
++        Interrupts = NULL;
++      }
++      Offset = (Offset + 4) & ~3U;
++      if (Offset > StructSize) { return FALSE; }
++      continue;
++    }
++    if (Token == 2) {
++      if (Depth == 0) { return FALSE; }
++      if ((Depth == 3) && InHypervisor && Match && (Reg != NULL) && (Interrupts != NULL)) {
++        CopyMem (Out, Reg, 16);
++        CopyMem (Out + 16, Interrupts, 24);
++        return TRUE;
++      }
++      if (Depth == 2) { InHypervisor = FALSE; }
++      Depth--;
++      if (Depth == 0) { break; }
++      continue;
++    }
++    if (Token != 3) { break; }
++    if ((Depth == 0) || (StructSize - Offset < 8)) { return FALSE; }
++    Length = DarwinBe32 (Struct + Offset);
++    Name = DarwinBe32 (Struct + Offset + 4);
++    Offset += 8;
++    if ((Length > StructSize - Offset) || (((Length + 3) & ~3U) > StructSize - Offset)) { return FALSE; }
++    if ((Depth == 3) && InHypervisor) {
++      if (DarwinFdtName (Fdt + StringsOffset, StringsSize, Name, "compatible", sizeof ("compatible"))) {
++        Match = DarwinFdtListHas (Struct + Offset, Length, "gunyah-resource-manager", sizeof ("gunyah-resource-manager"));
++      } else if (DarwinFdtName (Fdt + StringsOffset, StringsSize, Name, "reg", sizeof ("reg")) && (Length == 16U)) {
++        Reg = Struct + Offset;
++      } else if (DarwinFdtName (Fdt + StringsOffset, StringsSize, Name, "interrupts", sizeof ("interrupts")) && (Length == 24U)) {
++        Interrupts = Struct + Offset;
++      }
++    }
++    Offset += (Length + 3) & ~3U;
++  }
++  return FALSE;
++}
++
+ #endif
+--- a/drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/drivers/DarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -702,6 +702,26 @@
+         !IsZeroBuffer (Tree + Offset + 36, Length)) { return FALSE; }
+     *TableOffset = Offset + 36;
+     *Capacity = Length / 16;
++    return TRUE;
++  }
++  return FALSE;
++}
++
++// Pre-allocated empty 40-byte /chosen/gunyah-resource-manager slot in the ADT.
++STATIC
++BOOLEAN
++FindGunyahRmSlot (CONST UINT8 *Tree, UINTN TreeSize, UINTN *SlotOffset)
++{
++  STATIC CONST CHAR8  Name[32] = "gunyah-resource-manager";
++  UINTN               Offset;
++  UINT32              Length;
++
++  for (Offset = 0; Offset + 36 <= TreeSize; Offset += 4) {
++    if (CompareMem (Tree + Offset, Name, sizeof (Name)) != 0) { continue; }
++    Length = ReadUnaligned32 ((CONST UINT32 *)(Tree + Offset + 32)) & 0x7fffffff;
++    if ((Length != DARWIN_GUNYAH_RM_BYTES) || (Length > TreeSize - Offset - 36) ||
++        !IsZeroBuffer (Tree + Offset + 36, Length)) { return FALSE; }
++    *SlotOffset = Offset + 36;
+     return TRUE;
+   }
+   return FALSE;
+@@ -1013,6 +1033,8 @@
+   UINT64                          Cursor;
+   UINTN                           InputsOffset;
+   UINTN                           OutsideOffset;
++  UINTN                           GunyahOffset;
++  UINT8                           GunyahRm[DARWIN_GUNYAH_RM_BYTES];
+   UINTN                           OutsideCapacity;
+   UINTN                           OutsideCount;
+   UINT64                          OutsideBytes;
+@@ -1093,7 +1115,9 @@
+   InputsOffset = MAX_UINTN;
+   OutsideOffset = MAX_UINTN;
+   OutsideCapacity = 0;
++  GunyahOffset = MAX_UINTN;
+   if (!FindOutsideTable (Tree, TreeSize, &OutsideOffset, &OutsideCapacity)) { OutsideOffset = MAX_UINTN; }
++  if (!FindGunyahRmSlot (Tree, TreeSize, &GunyahOffset)) { GunyahOffset = MAX_UINTN; }
+   if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &WindowFloor, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+   if (!AdtWindowConsistent (WindowFloor, ExcludedOffset)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+   if (KeepPacked && (!RamdiskPacked || (RamdiskOffset == MAX_UINTN))) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+@@ -1277,7 +1301,11 @@
+   // Every file is read; the block device is asked once more, and only for a tree that wants the record.
+   Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);
+   if (EFI_ERROR (Status)) { goto Fail; }
+-  FirmwareFdt = ((InputsOffset != MAX_UINTN) || (OutsideOffset != MAX_UINTN)) ? LocateFirmwareFdt (Map, MapSize, Stride) : 0;
++  FirmwareFdt = ((InputsOffset != MAX_UINTN) || (OutsideOffset != MAX_UINTN) || (GunyahOffset != MAX_UINTN)) ? LocateFirmwareFdt (Map, MapSize, Stride) : 0;
++  if ((GunyahOffset != MAX_UINTN) && (FirmwareFdt != 0) && DarwinFdtGunyahRm ((CONST UINT8 *)(UINTN)FirmwareFdt, GunyahRm)) {
++    CopyMem ((VOID *)(UINTN)(TreeAddress + GunyahOffset), GunyahRm, sizeof (GunyahRm));
++    Print (L"DARWINBOOT: gunyah-resource-manager forwarded to /chosen (%u bytes)\n", DARWIN_GUNYAH_RM_BYTES);
++  }
+   if ((InputsOffset != MAX_UINTN) || (OutsideOffset != MAX_UINTN)) {
+     LocateInputs (Request, Map, MapSize, Stride, FirmwareFdt, Inputs);
+     Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);

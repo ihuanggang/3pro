@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Antigravity <antigravity@local>
+Date: Thu, 31 Dec 2026 17:00:00 +0800
+Subject: [PATCH] Adreno740: dispatch AGXAccelerator::newUserClient to TurnipMetal when active
+
+Gated strictly behind ICELAND_TURNIP_METAL and runtime iceland_turnip_active()
+(enabled only when boot-arg gpu-backend=turnip succeeds). Default NativeAdrenoMetal
+path is completely unchanged.
+
+---
+ drivers/Adreno740/NativeAdrenoAccelerator.cpp | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/drivers/Adreno740/NativeAdrenoAccelerator.cpp b/drivers/Adreno740/NativeAdrenoAccelerator.cpp
+index b0a9061..c12d84a 100644
+--- a/drivers/Adreno740/NativeAdrenoAccelerator.cpp
++++ b/drivers/Adreno740/NativeAdrenoAccelerator.cpp
+@@ -11,6 +11,12 @@
+ extern "C" IOReturn native_adreno_new_user_client(IOService *,task_t,void *,UInt32,OSDictionary *,IOUserClient **,unsigned);
+ extern "C" boolean_t PE_parse_boot_argn(const char *,void *,int);
+ extern "C" void native_adreno_note_property_read(const char *);
++#ifdef ICELAND_TURNIP_METAL
++extern "C" bool iceland_turnip_active(void);
++extern "C" IOReturn iceland_turnip_new_user_client(
++    IOService *provider, void *owningTask, void *securityID,
++    uint32_t type, OSDictionary *properties, IOUserClient **handler);
++#endif
+ 
+ class AGXAccelerator : public NATIVE_ACCELERATOR_BASE {
+     OSDeclareDefaultStructors(AGXAccelerator)
+@@ -26,6 +32,11 @@ OSDefineMetaClassAndStructors(AGXAccelerator,NATIVE_ACCELERATOR_BASE)
+ IOReturn AGXAccelerator::newUserClient(task_t owningTask,void *securityID,UInt32 type,OSDictionary *properties,
+     IOUserClient **handler)
+ {
++#ifdef ICELAND_TURNIP_METAL
++    if (iceland_turnip_active()) {
++        return iceland_turnip_new_user_client(this, owningTask, securityID, type, properties, handler);
++    }
++#endif
+     unsigned limit=0;   /* gpu-metal-opens: connections granted to each process name (0 = unlimited, as on Apple GPUs) */
+     PE_parse_boot_argn("gpu-metal-opens",&limit,sizeof(limit));
+     return native_adreno_new_user_client(this,owningTask,securityID,type,properties,handler,limit);
+-- 
+2.43.0

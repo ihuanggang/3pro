@@ -1,0 +1,274 @@
+--- a/pexpert/arm/pe_kprintf.c
++++ b/pexpert/arm/pe_kprintf.c
+@@ -252,9 +252,12 @@
+ #define OPD_LOG_FIRST_LBA     49736ULL
+ #define OPD_LOG_MAX_SECTORS   2048ULL
+ #define OPD_RAWDUMP_LAST_LBA  115271ULL
+-#define OPD_UNIXNU_FIRST_LBA  45801216ULL
+-#define OPD_UNIXNU_LAST_LBA   124444415ULL
+-#define OPD_UNIXNU_SECTORS    (OPD_UNIXNU_LAST_LBA - OPD_UNIXNU_FIRST_LBA + 1ULL)
++#define OPD_DISK_LAST         61853695ULL
++#define OPD_OS_FIRST          4444928ULL
++#define OPD_OS_LAST           61853690ULL
++#define OPD_ROOT_SECTORS      (17466130432ULL / OPD_SECTOR_SIZE)
++#define OPD_DATA_SECTORS      (192ULL * 262144ULL + 1536ULL + 1ULL)
++#define OPD_UNIXNU_MIN_SECTORS (209ULL * 262144ULL) /* 26C5035r SHNGROOT + 192 GiB Data, bitmap and guard */
+ #define OPD_MAX_XFER_SECS     28U  /* 112 KiB per SCSI command */
+ #define OPD_RING_SIZE         (512U * 1024U)
+ 
+@@ -287,6 +290,9 @@
+ static bool opd_utrl_configured = false;
+ static bool opd_gpt_verified = false;
+ static bool opd_unixnu_verified = false;
++static uint64_t opd_unixnu_first_lba = 0;
++static uint64_t opd_unixnu_last_lba = 0;
++static uint64_t opd_unixnu_sectors = 0;
+ static uint64_t opd_unixnu_data_min_lba = 0; /* absolute LBA floor; 0 = writes disabled */
+ static bool opd_pac_ok = false;
+ static volatile bool opd_in_panic_flush = false;
+@@ -585,14 +591,15 @@
+ 	/* Zone A: rawdump first 8 MiB log region */
+ 	if (opd_gpt_verified &&
+ 	    lba >= OPD_LOG_FIRST_LBA &&
+-	    lba + cnt <= OPD_LOG_FIRST_LBA + OPD_LOG_MAX_SECTORS) {
++	    lba <= OPD_LOG_FIRST_LBA + OPD_LOG_MAX_SECTORS - cnt) {
+ 		return true;
+ 	}
+ 	/* Zone B: unixnu persistent macOS Data window strictly above SHNGROOT */
+ 	if (opd_unixnu_verified &&
+-	    opd_unixnu_data_min_lba >= OPD_UNIXNU_FIRST_LBA + 256ULL &&
++	    opd_unixnu_sectors >= OPD_UNIXNU_MIN_SECTORS &&
++	    opd_unixnu_data_min_lba == OPD_OS_FIRST + OPD_ROOT_SECTORS &&
+ 	    lba >= opd_unixnu_data_min_lba &&
+-	    lba + cnt <= OPD_UNIXNU_LAST_LBA + 1ULL) {
++	    lba <= opd_unixnu_data_min_lba + OPD_DATA_SECTORS - cnt) {
+ 		return true;
+ 	}
+ 	return false;
+@@ -802,6 +809,109 @@
+ 	return u16[i] == 0;
+ }
+ 
++/* OPD2513 256 GB only. Under the UFS lock, compare both complete GPTs
++ * before granting even the log window. No fallback to Android userdata. */
++static uint8_t opd_primary_entries[OPD_SECTOR_SIZE] __attribute__((aligned(8)));
++
++static uint32_t
++opd_gpt_crc(const uint8_t *buf, size_t n)
++{
++	uint32_t crc = ~0U;
++	for (size_t i = 0; i < n; ++i) {
++		crc ^= buf[i];
++		for (unsigned j = 0; j < 8; ++j) {
++			crc = (crc >> 1) ^ (0xedb88320U & (0U - (crc & 1U)));
++		}
++	}
++	return ~crc;
++}
++
++static uint64_t
++opd_gpt_field(const uint8_t *p, unsigned width)
++{
++	uint64_t v = 0;
++	while (width != 0) {
++		v = (v << 8) | p[--width];
++	}
++	return v;
++}
++
++static bool
++opd_layout_matches_locked(void)
++{
++	static const struct {
++		const char *name;
++		uint32_t first, last;
++	} expected[] = {
++		{ "ssd", 6, 7 }, { "persist", 8, 32775 }, { "misc", 32776, 33031 },
++		{ "keystore", 33032, 33159 }, { "frp", 33160, 33287 },
++		{ "vbmeta_system_a", 33288, 33303 }, { "vbmeta_system_b", 33304, 33319 },
++		{ "vbmeta_vendor_a", 33320, 33335 }, { "vbmeta_vendor_b", 33336, 33351 },
++		{ "metadata", 33352, 49735 }, { "rawdump", OPD_LOG_FIRST_LBA, OPD_RAWDUMP_LAST_LBA },
++		{ "splash_odm", 115272, 123627 }, { "hybridswap", 123628, 385771 },
++		{ "super", 385772, 4444907 }, { "unixnu", OPD_OS_FIRST, OPD_OS_LAST },
++	};
++	static const uint8_t zero[128] = {0};
++	uint8_t guid[16] = {0};
++	uint8_t *h = opd_hdr_staging;
++	for (unsigned copy = 0; copy < 2; ++copy) {
++		uint64_t here = copy ? OPD_DISK_LAST : 1;
++		uint64_t table = copy ? OPD_DISK_LAST - 4 : 2;
++		if (opd_ufs_read10(here, 1, h) != 0 ||
++		    bcmp(h, "EFI PART", 8) || opd_gpt_field(h + 8, 4) != 0x10000 ||
++		    opd_gpt_field(h + 12, 4) != 92 || opd_gpt_field(h + 20, 4) != 0 ||
++		    opd_gpt_field(h + 24, 8) != here || opd_gpt_field(h + 32, 8) != (copy ? 1 : OPD_DISK_LAST) ||
++		    opd_gpt_field(h + 40, 8) != 6 || opd_gpt_field(h + 48, 8) != OPD_OS_LAST ||
++		    opd_gpt_field(h + 72, 8) != table || opd_gpt_field(h + 80, 4) != 32 ||
++		    opd_gpt_field(h + 84, 4) != 128 || !bcmp(h + 56, zero, 16) ||
++		    (copy && bcmp(h + 56, guid, 16))) {
++			return false;
++		}
++		bcopy(h + 56, guid, 16);
++		uint32_t hdr_crc = (uint32_t)opd_gpt_field(h + 16, 4);
++		uint32_t table_crc = (uint32_t)opd_gpt_field(h + 88, 4);
++		bzero(h + 16, 4);
++		if (opd_gpt_crc(h, 92) != hdr_crc || opd_ufs_read10(table, 1, h) != 0 ||
++		    opd_gpt_crc(h, OPD_SECTOR_SIZE) != table_crc ||
++		    (copy && bcmp(h, opd_primary_entries, OPD_SECTOR_SIZE))) {
++			return false;
++		}
++		if (!copy) {
++			bcopy(h, opd_primary_entries, OPD_SECTOR_SIZE);
++		}
++	}
++	for (unsigned i = 0; i < 32; ++i) {
++		const uint8_t *e = opd_primary_entries + 128 * i;
++		if (i >= sizeof(expected) / sizeof(expected[0])) {
++			if (bcmp(e, zero, 128)) {
++				return false;
++			}
++			continue;
++		}
++		if (!bcmp(e, zero, 16) || !bcmp(e + 16, zero, 16) ||
++		    opd_gpt_field(e + 32, 8) != expected[i].first ||
++		    opd_gpt_field(e + 40, 8) != expected[i].last ||
++		    !opd_utf16_eq((const uint16_t *)(e + 56), expected[i].name) ||
++		    ((i == 10 || i == 14) && opd_gpt_field(e + 48, 8) != 0)) {
++			return false;
++		}
++		for (unsigned j = 0; j < i; ++j) {
++			if (!bcmp(e + 16, opd_primary_entries + 128 * j + 16, 16)) {
++				return false;
++			}
++		}
++	}
++	return true;
++}
++
++static void
++opd_revoke_windows_locked(void)
++{
++	opd_gpt_verified = false;
++	opd_unixnu_verified = false;
++	opd_unixnu_data_min_lba = 0;
++}
++
+ static bool
+ opd_verify_gpt_locked(void)
+ {
+@@ -822,32 +932,17 @@
+ 	snprintf(opd_ufs_info, sizeof(opd_ufs_info),
+ 	    "XNU-32DMA VER=%08x CAP=%08x blk=%llu*%u pac=%d",
+ 	    ver, cap, blocks, blksz, opd_pac_ok ? 1 : 0);
+-	if (blksz != OPD_SECTOR_SIZE || blocks <= OPD_UNIXNU_LAST_LBA) {
++	opd_revoke_windows_locked();
++	if (blksz != OPD_SECTOR_SIZE || blocks != OPD_DISK_LAST + 1 ||
++	    !opd_layout_matches_locked()) {
+ 		return false;
+ 	}
+-	if (opd_ufs_read10(1, 1, opd_hdr_staging) != 0 || bcmp(opd_hdr_staging, "EFI PART", 8) != 0) {
+-		return false;
+-	}
+-	/* Partition 11 (index 10) "rawdump" is in LBA 2 (entries 0..31) */
+-	if (opd_ufs_read10(2, 1, opd_hdr_staging) != 0) {
+-		return false;
+-	}
+-	uint8_t *raw_ent = opd_hdr_staging + (10 * 128);
+-	uint64_t raw_first = *(uint64_t *)(raw_ent + 32);
+-	uint64_t raw_last = *(uint64_t *)(raw_ent + 40);
+-	if (raw_first == OPD_LOG_FIRST_LBA && raw_last == OPD_RAWDUMP_LAST_LBA &&
+-	    opd_utf16_eq((const uint16_t *)(raw_ent + 56), "rawdump")) {
+-		opd_gpt_verified = true;
+-	}
+-	/* Partition 16 (index 15) "unixnu" is also in LBA 2 (entries 0..31) */
+-	uint8_t *ux_ent = opd_hdr_staging + (15 * 128);
+-	uint64_t ux_first = *(uint64_t *)(ux_ent + 32);
+-	uint64_t ux_last = *(uint64_t *)(ux_ent + 40);
+-	if (ux_first == OPD_UNIXNU_FIRST_LBA && ux_last == OPD_UNIXNU_LAST_LBA &&
+-	    opd_utf16_eq((const uint16_t *)(ux_ent + 56), "unixnu")) {
+-		opd_unixnu_verified = true;
+-	}
+-	return opd_gpt_verified;
++	opd_unixnu_first_lba = OPD_OS_FIRST;
++	opd_unixnu_last_lba = OPD_OS_LAST;
++	opd_unixnu_sectors = OPD_OS_LAST - OPD_OS_FIRST + 1;
++	opd_unixnu_verified = true;
++	opd_gpt_verified = true;
++	return true;
+ }
+ 
+ /* --- Exported C primitives for IcelandUfs / IcelandSourceStorage --- */
+@@ -864,8 +959,8 @@
+ 	if (!ok) {
+ 		return -1;
+ 	}
+-	if (out_first_lba) *out_first_lba = OPD_UNIXNU_FIRST_LBA;
+-	if (out_last_lba) *out_last_lba = OPD_UNIXNU_LAST_LBA;
++	if (out_first_lba) *out_first_lba = opd_unixnu_first_lba;
++	if (out_last_lba) *out_last_lba = opd_unixnu_last_lba;
+ 	return 0;
+ }
+ 
+@@ -873,8 +968,10 @@
+ opd_ufs_unixnu_set_data_min_rel_lba(uint64_t min_rel_lba)
+ {
+ 	opd_hw_acquire(false);
+-	if (opd_unixnu_verified && min_rel_lba >= 256ULL && min_rel_lba < OPD_UNIXNU_SECTORS) {
+-		opd_unixnu_data_min_lba = OPD_UNIXNU_FIRST_LBA + min_rel_lba;
++	opd_unixnu_data_min_lba = 0;
++	if (opd_unixnu_verified && min_rel_lba == OPD_ROOT_SECTORS &&
++	    min_rel_lba + OPD_DATA_SECTORS + 16384ULL <= opd_unixnu_sectors) {
++		opd_unixnu_data_min_lba = opd_unixnu_first_lba + min_rel_lba;
+ 	}
+ 	opd_hw_release();
+ }
+@@ -883,7 +980,7 @@
+ opd_ufs_unixnu_read(uint64_t rel_lba, uint32_t sectors, void *dst)
+ {
+ 	if (!opd_unixnu_verified || !dst || sectors == 0 ||
+-	    rel_lba >= OPD_UNIXNU_SECTORS || sectors > OPD_UNIXNU_SECTORS - rel_lba) {
++	    rel_lba >= opd_unixnu_sectors || sectors > opd_unixnu_sectors - rel_lba) {
+ 		return -1;
+ 	}
+ 	opd_guardian_ping();
+@@ -898,7 +995,7 @@
+ 	while (done < sectors) {
+ 		uint32_t chunk = sectors - done;
+ 		if (chunk > OPD_MAX_XFER_SECS) chunk = OPD_MAX_XFER_SECS;
+-		rc = opd_ufs_read10(OPD_UNIXNU_FIRST_LBA + rel_lba + done, chunk, out + (size_t)done * OPD_SECTOR_SIZE);
++		rc = opd_ufs_read10(opd_unixnu_first_lba + rel_lba + done, chunk, out + (size_t)done * OPD_SECTOR_SIZE);
+ 		if (rc != 0) break;
+ 		done += chunk;
+ 	}
+@@ -910,10 +1007,10 @@
+ opd_ufs_unixnu_write(uint64_t rel_lba, uint32_t sectors, const void *src, int fua)
+ {
+ 	if (!opd_unixnu_verified || !src || sectors == 0 ||
+-	    rel_lba >= OPD_UNIXNU_SECTORS || sectors > OPD_UNIXNU_SECTORS - rel_lba) {
++	    rel_lba >= opd_unixnu_sectors || sectors > opd_unixnu_sectors - rel_lba) {
+ 		return -1;
+ 	}
+-	uint64_t abs_lba = OPD_UNIXNU_FIRST_LBA + rel_lba;
++	uint64_t abs_lba = opd_unixnu_first_lba + rel_lba;
+ 	if (opd_unixnu_data_min_lba == 0 || abs_lba < opd_unixnu_data_min_lba) {
+ 		return -2;
+ 	}
+@@ -956,16 +1053,9 @@
+ opd_ufs_unixnu_gpt_check(void)
+ {
+ 	opd_hw_acquire(false);
+-	bool ok = false;
+-	if (opd_ufs_ensure_ready_locked() &&
+-	    opd_ufs_read10(1, 1, opd_hdr_staging) == 0 &&
+-	    bcmp(opd_hdr_staging, "EFI PART", 8) == 0 &&
+-	    opd_ufs_read10(2, 1, opd_hdr_staging) == 0) {
+-		uint8_t *ux_ent = opd_hdr_staging + (15 * 128);
+-		uint64_t ux_first = *(uint64_t *)(ux_ent + 32);
+-		uint64_t ux_last = *(uint64_t *)(ux_ent + 40);
+-		ok = (ux_first == OPD_UNIXNU_FIRST_LBA && ux_last == OPD_UNIXNU_LAST_LBA &&
+-		      opd_utf16_eq((const uint16_t *)(ux_ent + 56), "unixnu"));
++	bool ok = opd_unixnu_verified && opd_ufs_ensure_ready_locked() && opd_layout_matches_locked();
++	if (!ok) {
++		opd_revoke_windows_locked();
+ 	}
+ 	opd_hw_release();
+ 	return ok ? 1 : 0;

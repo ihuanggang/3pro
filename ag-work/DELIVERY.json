@@ -1,0 +1,591 @@
+{
+  "schema_version": 8,
+  "generated_at": "2026-12-31T17:45:00+08:00",
+  "producer": "Antigravity",
+  "consumer": "Codex",
+  "target": {
+    "device": "OnePlus Pad 3 Pro (OPD2513 / OP6547L1 / iceland)",
+    "soc": "Qualcomm SM8850P (Adreno 840 0x44050a31, Iris VPU 4.0, WCN7860, NT36536)",
+    "ram_gb": 12,
+    "storage_gb": 256,
+    "macos_target": "macOS 27.3 (26C5035r, arm64e, 4 KiB pages)"
+  },
+  "workspace_isolation": {
+    "windows_write_root": "D:/myprojects/3pro/ag-work",
+    "wsl_build_root": "~/unixnu-opd2513/ag-work",
+    "codex_directories_modified": false
+  },
+  "v120_upstream_adoptions": [
+    "turnipmetal: bumped upstream to v1.2.0 (13d1782c909ceb9c2be45ab45d6e3fd8f5826193) with Adreno 840 0x44050a31 + VM16K patches",
+    "osk: adopted all 5 v1.2.0 fixes (2a04516c DriverKit/no-transport filter, dccd6d54 locked-screen FINGER/ALWAYS handshake, 8be2e6ef HID+AX tap-in-field, fc905af0 non-text saved-password focus guard, 1f36e069 /System/Library/TextInput staging + symlink)",
+    "cover: adopted e54a3d16 (MCU charge state=3, suppress 0% non-charging phantom battery, BT VID/PID 0x22d9/0x3869 deduplication)",
+    "charge-guard: adopted 6bf26fb2 (weak-source discharge stall guard) + 473cade0 (5 s PPS shutdown watchdog)",
+    "rotated: added event-driven iceland-rotated LaunchAgent ported from 87000cd7 (zero 250 ms polling, IODisplayWrangler kIOMessageDeviceHasPoweredOn + kCGNotifyGUIConsoleSessionChanged, blocked-deadline spin fix)",
+    "camera: adopted b75c6fc6 (arm64 NEON 8-block 420v 5x5 spatial-temporal denoiser) + e12c6b4e (rear AE even-line alignment before gain)",
+    "video-service: adopted 2500f514 (honor tighter maxKeyFrameDurationMs when maxKeyFrameInterval is also set)",
+    "display-profile: adopted 968b609d (DisplayProductID override with Display*PointX/Y chromaticity for DisplayVendorID-55d8/DisplayProductID-1) + 1fda77d0 (/etc/newsyslog.d/iceland.conf 100 KiB log cap)",
+    "turnipmetal-gate (v8): added read-only git-apply-verified gpu-backend=turnip gate patches (0003 IcelandGpuPower.cpp + 0004 NativeAdrenoAccelerator.cpp) with automatic NativeAdrenoMetal fallback + IcelandA840SurfacePolicy.h matching DPU13 UBWC 6.0 (3392x2400 meta=0x26000, pitch=13568)",
+    "phase-b1 (v8): ported e670c272 39-bit kernel bottom-VA relocation (0xffffffe007004000) doubling 12 GB OPD2513 compressor ceiling to ~257k segments (~16.4 GiB compressed)",
+    "phase-b2 (v8): ported all 16 v1.2.0 system hardening fixes (5 deep-sleep: 0ce6e8e9/22037e08/294ca6c0/b6ccceb6/664600c3; 6 input/UFS/display: cd0f0109/f505b9c7/703cf3ef/f2091122/346c7e3f/2dda2577; 5 Wi-Fi/BT/keystore: 3b176168/84dc5c51/cbb71e97/9eb8d9f9/a040eef8)",
+    "phase-c-virt (v8): ported SM8850P Gunyah 1.0 hypervisor ABI/policy grounded in OPD2513 live.dts (vmid=3, free-irq-start=0x3c0/INTID 992-993, 240 B RPC), read-only git-apply-verified DarwinBoot FDT->ADT patch (0001) + XNU cpm/sched patches (0002/0003) + signed arm64e CLI binary #22 iceland-virt-probe"
+  ],
+  "codex_audit_fixes_applied": [
+    "panel-rate (v6): merged Codex panel.patch (LPM 60Hz wins over pen 120Hz, 30Hz/unknown passthrough, height match, 288-combo matrix)",
+    "boot-guard (v6): --status opens strictly O_RDONLY, storeWrite checks F_FULLFSYNC/fsync, added ICELAND_BG_FLAG_SINGLE_OS_ONLY",
+    "osk (v6): aligned cover service watch list with iceland-cover",
+    "sched-upgrade/llcc (v7): fixed Canoe v6 offsets 0x64000/0x6400c, stock GPU writeScid=0/writeCacheable=1, mixed-bank reject before write, per-bank save-before-write & verified rollback (never zeroes existing values), checked all read/readback returns",
+    "sched-upgrade/cpu (v7): added cluster-level single-owner ClusterOwner (thermal cap preempts stale upscale via generation bump, fastestAtMost floor for cap / slowestAtLeast ceil for demand, UnsatisfiableCap below min OPP, deferred idle alarm re-eval, 6000-seq test) + long-sleep fiEst exponential decay",
+    "sched-upgrade/gpu (v7): filtered out-of-order/overlapping/no-deadline/clock-changed frames, added onWake() history clear, runtime shortened OPP table & capUnsatisfiable (<160 MHz), thermal-missing/overheat bandwidth uplift gate, preserved both 1200 MHz and 646 MHz late-frame tests",
+    "thermald (v7): decoupled hysteresis vs confirmed notify delivery, suppressed notify_post when notify_set_state fails, added partial-delivery reconciliation & exponential retry backoff, added per-source fresh_direct_mask provenance gating (unknown on incomplete/fallback, fail-safe upward escalation)"
+  ],
+  "hardware_tested": false,
+  "verification_command_wsl": "bash /mnt/d/myprojects/3pro/ag-work/verify_all_wsl.sh",
+  "host_asan_ubsan_tests": [
+    "ag-work/osk/tests/osk_policy.cpp",
+    "ag-work/osk/tests/touch_keys.cpp",
+    "ag-work/camera/tests/test_camera_isp.cpp",
+    "ag-work/turnipmetal/kernel/tests/test_turnip_bridge.cpp",
+    "ag-work/turnipmetal/kernel/tests/test_a840_surface_policy.cpp",
+    "ag-work/power-sensors/psci/test_psci_policy.cpp",
+    "ag-work/power-sensors/gpu-idle/test_a840_slumber.cpp",
+    "ag-work/power-sensors/sensors/test_sensors_bridge.cpp",
+    "ag-work/power-sensors/rotated/tests/test_auto_rotate.cpp",
+    "ag-work/boot-guard/tests/test_boot_guard.cpp",
+    "ag-work/panel-rate/tests/test_panel_rate.cpp",
+    "ag-work/cover/tests/test_cover_policy.cpp",
+    "ag-work/video-service/tests/test_video_service.cpp",
+    "ag-work/stylus/tests/test_stylus.cpp",
+    "ag-work/bt-probe/tests/test_bt_probe.cpp",
+    "ag-work/bench/tests/test_bench_metrics.cpp",
+    "ag-work/usb-shell/tests/test_usb_shell_gate.cpp",
+    "ag-work/wifi-probe/tests/test_wifi_probe.cpp",
+    "ag-work/sched-upgrade/tests/test_cpu_pelt_governor.cpp",
+    "ag-work/sched-upgrade/tests/test_a840_dcvs_governor.cpp",
+    "ag-work/sched-upgrade/tests/test_a840_ring_preempt.cpp",
+    "ag-work/sched-upgrade/tests/test_sm8850_llcc.cpp",
+    "ag-work/abi-probe/tests/test_abi_probe.cpp",
+    "ag-work/thermald/tests/test_thermal_policy.cpp",
+    "ag-work/charge-guard/tests/test_charge_envelope.cpp",
+    "ag-work/doctor/tests/test_doctor_report.cpp",
+    "ag-work/phase-b/va-double-compressor/tests/test_arm_vm_layout.cpp",
+    "ag-work/phase-b/system-hardening/tests/test_phase_b_hardening.cpp",
+    "ag-work/virt/tests/test_gunyah_virt.cpp",
+    "ag-work/display-profile/tests/test_display_profile.py"
+  ],
+  "artifacts": {
+    "boot_guard": {
+      "priority": "P0/P1",
+      "build_script": "D:/myprojects/3pro/ag-work/boot-guard/build_boot_guard_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/boot-guard/README.md",
+      "freestanding_header": "D:/myprojects/3pro/ag-work/boot-guard/IcelandBootGuard.h",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/boot-guard/install/usr/local/libexec/iceland-boot-confirm",
+          "install_target": "/usr/local/libexec/iceland-boot-confirm",
+          "identifier": "org.unixnu.iceland.boot-confirm",
+          "filetype": 2,
+          "bytes": 41680,
+          "page_size": 4096,
+          "code_pages": 9,
+          "sha256": "d71f90e7183f59cfbb61fab1bf7416b69c4cfcbd4a6aa116d3e6bef3048fe3fc",
+          "cdhash": "8d42fc106c29fbb301495cde04697859dec5b055",
+          "entitlements": []
+        }
+      ]
+    },
+    "turnipmetal": {
+      "priority": "P1",
+      "fallback_policy": "Keep NativeAdrenoMetal as default; gate TurnipMetal behind boot-arg gpu-backend=turnip and IcelandBootGuard 2-strike auto-fallback.",
+      "upstream_commit": "13d1782c909ceb9c2be45ab45d6e3fd8f5826193",
+      "mesa_commit": "410402205e4a54f6b596f30afbfa48903b2a574b",
+      "llvm_version": "21.1.8",
+      "chip_id": "0x44050a31",
+      "principal_class": "TurnipMetalDevice",
+      "build_script": "D:/myprojects/3pro/ag-work/turnipmetal/build_turnipmetal_wsl.py",
+      "readme": "D:/myprojects/3pro/ag-work/turnipmetal/README.md",
+      "kernel_bridge_files": [
+        "D:/myprojects/3pro/ag-work/turnipmetal/kernel/IcelandTurnipBridge.h",
+        "D:/myprojects/3pro/ag-work/turnipmetal/kernel/IcelandTurnipBridge.cpp",
+        "D:/myprojects/3pro/ag-work/turnipmetal/kernel/IcelandTurnipRingMux.h",
+        "D:/myprojects/3pro/ag-work/turnipmetal/kernel/IcelandA840SurfacePolicy.h"
+      ],
+      "patches": [
+        "D:/myprojects/3pro/ag-work/turnipmetal/patches/0001-turnipmetal-adreno840-chipid-and-linear-scanout.patch",
+        "D:/myprojects/3pro/ag-work/turnipmetal/patches/0002-turnipmetal-kernel-vm16k-hardened.patch",
+        "D:/myprojects/3pro/ag-work/turnipmetal/patches/0003-iceland-gpu-backend-turnip-gate.patch",
+        "D:/myprojects/3pro/ag-work/turnipmetal/patches/0004-native-adreno-accelerator-turnip-dispatch.patch"
+      ],
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/turnipmetal/work/TurnipMetal.bundle/Contents/MacOS/TurnipMetal",
+          "install_target": "/System/Library/Extensions/TurnipMetal.bundle/Contents/MacOS/TurnipMetal",
+          "identifier": "org.erhai.TurnipMetal",
+          "filetype": 8,
+          "bytes": 4948080,
+          "page_size": 4096,
+          "code_pages": 1198,
+          "sha256": "8a2d9643aef6bec55521015895383515268c4677e8eca9b69994606bf6ee1117",
+          "cdhash": "1601b4d02425061044ade849d3a0e3ae7398a7dd",
+          "entitlements": []
+        },
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/turnipmetal/work/TurnipMetal.bundle/Contents/Resources/libAdrenoCompiler.dylib",
+          "install_target": "/System/Library/Extensions/TurnipMetal.bundle/Contents/Resources/libAdrenoCompiler.dylib",
+          "identifier": "libAdrenoCompiler",
+          "filetype": 6,
+          "bytes": 11394320,
+          "page_size": 4096,
+          "code_pages": 2759,
+          "sha256": "85b2115819999b6f18540755f3afd7028d02d56a1efa1bcb31c7dbe93012bd5c",
+          "cdhash": "7b4a0f44ac7299ba680137e4b67b66ef1dfa36a2",
+          "entitlements": []
+        }
+      ]
+    },
+    "metal_probe": {
+      "priority": "P1",
+      "build_script": "D:/myprojects/3pro/ag-work/metal-probe/build_metal_probe_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/metal-probe/README.md",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/metal-probe/install/usr/local/bin/iceland-metal-probe",
+          "install_target": "/usr/local/bin/iceland-metal-probe",
+          "identifier": "org.unixnu.iceland.metal-probe",
+          "filetype": 2,
+          "bytes": 75504,
+          "page_size": 4096,
+          "code_pages": 17,
+          "sha256": "b37a76cdb5d07ce3947aa26ae5e85cadb31c1a484fdb77897fe2864f8269b00c",
+          "cdhash": "77233af96ebfebfd7dbcb61ec9abb9e3f00d4b85",
+          "entitlements": []
+        }
+      ]
+    },
+    "video_service": {
+      "priority": "P1",
+      "build_script": "D:/myprojects/3pro/ag-work/video-service/build_video_service_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/video-service/README.md",
+      "kernel_host_ids": [
+        "com.unixnu.videodecoder.iris.avc",
+        "com.unixnu.videodecoder.iris.hevc",
+        "com.unixnu.videodecoder.iris.vp9",
+        "com.unixnu.videodecoder.iris.av1"
+      ],
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/video-service/install/System/Library/Video/Plug-Ins/IcelandVideoService.bundle/Contents/MacOS/IcelandVideoService",
+          "install_target": "/System/Library/Video/Plug-Ins/IcelandVideoService.bundle/Contents/MacOS/IcelandVideoService",
+          "identifier": "org.unixnu.iceland.videoservice",
+          "filetype": 8,
+          "bytes": 39936,
+          "page_size": 4096,
+          "code_pages": 9,
+          "sha256": "2d1d12f5f062db178b4d1742cbda25a5f80c448feef104724d3dc484cf10f463",
+          "cdhash": "89dc154e59b26ac52fe97cfef0316078f0ea389f",
+          "entitlements": []
+        },
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/video-service/install/usr/local/bin/iceland-video-probe",
+          "install_target": "/usr/local/bin/iceland-video-probe",
+          "identifier": "org.unixnu.iceland.video-probe",
+          "filetype": 2,
+          "bytes": 58352,
+          "page_size": 4096,
+          "code_pages": 13,
+          "sha256": "fadb1237333d7184083b4c30a980957916cb1a30b3430d70ce650d81c52380e1",
+          "cdhash": "9dad1bc38789b3b075a621eaea59642843667da1",
+          "entitlements": []
+        }
+      ]
+    },
+    "panel_rate": {
+      "priority": "P1",
+      "build_script": "D:/myprojects/3pro/ag-work/panel-rate/build_panel_rate_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/panel-rate/README.md",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/panel-rate/install/usr/local/libexec/iceland-panel-rate",
+          "install_target": "/usr/local/libexec/iceland-panel-rate",
+          "identifier": "org.unixnu.iceland.panel-rate",
+          "filetype": 2,
+          "bytes": 61712,
+          "page_size": 4096,
+          "code_pages": 14,
+          "sha256": "adb1ba1ec5cfec249781015149159e1e5b492fe101a45e3fc8c6833ac90c78bd",
+          "cdhash": "5ef02bbc8130bd5665d209237d9198c678be7389",
+          "entitlements": []
+        }
+      ]
+    },
+    "rotated": {
+      "priority": "P1/P2",
+      "build_script": "D:/myprojects/3pro/ag-work/power-sensors/rotated/build_rotated_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/power-sensors/README.md",
+      "wsl_install_root": "~/unixnu-opd2513/ag-work/rotated/install",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/rotated/install/usr/local/libexec/iceland-rotated",
+          "install_target": "/usr/local/libexec/iceland-rotated",
+          "identifier": "org.unixnu.iceland.rotated",
+          "filetype": 2,
+          "bytes": 77568,
+          "page_size": 4096,
+          "code_pages": 18,
+          "sha256": "f153eb7b24f87c6badbc38f4e7ecdaa40cd958128b00cee4b74eb1c6d0b63eef",
+          "cdhash": "7ea3a289b4a1e5c6a067acda489fc9790050ed67",
+          "entitlements": []
+        }
+      ]
+    },
+    "bt_probe": {
+      "priority": "P1",
+      "build_script": "D:/myprojects/3pro/ag-work/bt-probe/build_bt_probe_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/bt-probe/README.md",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/bt-probe/install/usr/local/bin/iceland-bt-probe",
+          "install_target": "/usr/local/bin/iceland-bt-probe",
+          "identifier": "org.unixnu.iceland.bt-probe",
+          "filetype": 2,
+          "bytes": 76720,
+          "page_size": 4096,
+          "code_pages": 17,
+          "sha256": "b829cd5c9a39766f0e1c93e053a5578fc7b6b4278340bdbd6e97b54a3553c055",
+          "cdhash": "51601812bfc91f4ddf39f5e18b936ffb2fcaa253",
+          "entitlements": [
+            "com.apple.private.security.no-container",
+            "com.apple.private.tcc.allow"
+          ]
+        }
+      ]
+    },
+    "wifi_probe": {
+      "priority": "P1",
+      "build_script": "D:/myprojects/3pro/ag-work/wifi-probe/build_wifi_probe_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/wifi-probe/README.md",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/wifi-probe/install/usr/local/bin/iceland-wifi-probe",
+          "install_target": "/usr/local/bin/iceland-wifi-probe",
+          "identifier": "org.unixnu.iceland.wifi-probe",
+          "filetype": 2,
+          "bytes": 56864,
+          "page_size": 4096,
+          "code_pages": 13,
+          "sha256": "a833948e8fc994e184615a42ec4cbf69c6bd999cb01246af56360b3d635fcbbf",
+          "cdhash": "e9da8e3342f882152f62cc5101b13aca95f04bc9",
+          "entitlements": []
+        }
+      ]
+    },
+    "bench": {
+      "priority": "P1/P2",
+      "build_script": "D:/myprojects/3pro/ag-work/bench/build_bench_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/bench/README.md",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/bench/install/usr/local/bin/iceland-bench",
+          "install_target": "/usr/local/bin/iceland-bench",
+          "identifier": "org.unixnu.iceland.bench",
+          "filetype": 2,
+          "bytes": 59312,
+          "page_size": 4096,
+          "code_pages": 13,
+          "sha256": "6e1c412cde754c6298a3f3d91d6697537a4d9b0e8384806b18bd5e49443dc048",
+          "cdhash": "1b89340a16e0a79589cdd189dd570ded5c36cb1a",
+          "entitlements": []
+        }
+      ]
+    },
+    "usb_shell": {
+      "priority": "P1/P2",
+      "build_script": "D:/myprojects/3pro/ag-work/usb-shell/build_usb_shell_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/usb-shell/README.md",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/usb-shell/install/usr/local/libexec/iceland-usb-shell",
+          "install_target": "/usr/local/libexec/iceland-usb-shell",
+          "identifier": "org.unixnu.iceland.usb-shell",
+          "filetype": 2,
+          "bytes": 40384,
+          "page_size": 4096,
+          "code_pages": 9,
+          "sha256": "d1a295a058214bfe815542f0f71b0887d18127184809352847aaa58da00ce8c6",
+          "cdhash": "87ca479e192dd4b55b111a96074dea98f1da2932",
+          "entitlements": []
+        }
+      ]
+    },
+    "stylus": {
+      "priority": "P2",
+      "build_script": "D:/myprojects/3pro/ag-work/stylus/build_stylus_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/stylus/README.md",
+      "kernel_bridge_header": "D:/myprojects/3pro/ag-work/stylus/Nvt36536PenBridge.h",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/stylus/install/Applications/IcelandPen.app/Contents/MacOS/IcelandPen",
+          "install_target": "/Applications/IcelandPen.app/Contents/MacOS/IcelandPen",
+          "identifier": "org.unixnu.iceland.pen",
+          "filetype": 2,
+          "bytes": 76848,
+          "page_size": 4096,
+          "code_pages": 18,
+          "sha256": "a08a4e8e57eef44c3cd49672157d31ed2dfa8aaea98038d5cc03aff6b510bf62",
+          "cdhash": "7b1f3244e6a4e786e3d3d4e63927c88ffc2b1f9a",
+          "entitlements": [
+            "com.apple.private.tcc.allow"
+          ]
+        },
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/stylus/install/usr/local/bin/iceland-pen",
+          "install_target": "/usr/local/bin/iceland-pen",
+          "identifier": "org.unixnu.iceland.pen.cli",
+          "filetype": 2,
+          "bytes": 41168,
+          "page_size": 4096,
+          "code_pages": 9,
+          "sha256": "f015ee49fb77473cc3e67d7e1e243b81f534b6c44569be46a59544814348e3a1",
+          "cdhash": "7272ee3a61792863ef8a6882def23f3b11d47c7a",
+          "entitlements": []
+        }
+      ]
+    },
+    "osk": {
+      "priority": "P2",
+      "build_script": "D:/myprojects/3pro/ag-work/osk/build_osk_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/osk/README.md",
+      "wsl_install_root": "~/unixnu-opd2513/ag-work/osk/install",
+      "sandbox_symlink": "/Library/Input Methods/IcelandTouchKeyboard.app -> /System/Library/TextInput/IcelandTouchKeyboard.app",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/osk/install/usr/local/libexec/iceland-osk",
+          "install_target": "/usr/local/libexec/iceland-osk",
+          "identifier": "org.unixnu.iceland.osk",
+          "filetype": 2,
+          "bytes": 76960,
+          "page_size": 4096,
+          "code_pages": 18,
+          "sha256": "bb6956347b95e3397b2ff0a3a012e21c851d799b2b11154b0a5f923b02ef7383",
+          "cdhash": "1de53c8af36d0b8b07b90fc6dd95d1cb72ad178e",
+          "entitlements": [
+            "com.apple.private.accessibility.visuals"
+          ]
+        },
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/osk/install/System/Library/TextInput/IcelandTouchKeyboard.app/Contents/MacOS/IcelandTouchKeyboard",
+          "install_target": "/System/Library/TextInput/IcelandTouchKeyboard.app/Contents/MacOS/IcelandTouchKeyboard",
+          "identifier": "org.unixnu.iceland.inputmethod.touchkeyboard",
+          "filetype": 2,
+          "bytes": 102048,
+          "page_size": 4096,
+          "code_pages": 24,
+          "sha256": "0e71472d577e1020676a34ea79010c48201e9ca2bc0d71e0ec4780613233fd9a",
+          "cdhash": "ea5a1cc162e5e1f3c6dbaccc0924210dba3fd3d5",
+          "entitlements": [
+            "com.apple.developer.hid.virtual.device",
+            "com.apple.private.SkyLight.accessibility.ui",
+            "com.apple.private.tcc.allow"
+          ]
+        }
+      ]
+    },
+    "camera": {
+      "priority": "P2",
+      "build_script": "D:/myprojects/3pro/ag-work/camera/build_camera_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/camera/README.md",
+      "wsl_install_root": "~/unixnu-opd2513/ag-work/camera/install",
+      "kernel_abi": "IcelandCamera (IcelandCameraABI == 1, SC820CS 1632x1224 BGGR10, arm64 NEON 420v denoiser + rear AE even-line)",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/camera/install/usr/local/libexec/IcelandCameraExtension.systemextension/Contents/MacOS/IcelandCameraExtension",
+          "install_target": "/usr/local/libexec/IcelandCameraExtension.systemextension/Contents/MacOS/IcelandCameraExtension",
+          "identifier": "org.unixnu.iceland.camera.extension",
+          "filetype": 2,
+          "bytes": 80352,
+          "page_size": 4096,
+          "code_pages": 18,
+          "sha256": "4fecb29fade4cd90774508fc18ddee0f7004831ba8d0289e77cf9557397f0ff6",
+          "cdhash": "94d7b2c1b00c87f3d9a15f447b2cec85c11a81a7",
+          "entitlements": [
+            "com.apple.private.cmio.extension.configuration",
+            "com.apple.private.tcc.manager.check-by-audit-token",
+            "com.apple.systemstatus.publisher.domains"
+          ]
+        }
+      ]
+    },
+    "cover": {
+      "priority": "P2",
+      "build_script": "D:/myprojects/3pro/ag-work/cover/build_cover_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/cover/README.md",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/cover/install/usr/local/libexec/iceland-cover",
+          "install_target": "/usr/local/libexec/iceland-cover",
+          "identifier": "org.unixnu.iceland.cover",
+          "filetype": 2,
+          "bytes": 59648,
+          "page_size": 4096,
+          "code_pages": 14,
+          "sha256": "1e2f97a386fd3ebbe67a25b32965974db6e46e6d6dea5064bdb38b763725bb26",
+          "cdhash": "e3913cf831f8ac012feb6994bd1f5e8463262679",
+          "entitlements": [
+            "com.apple.private.iokit.powersource-control",
+            "com.apple.private.tcc.allow"
+          ]
+        }
+      ]
+    },
+    "display_profile": {
+      "priority": "P2",
+      "readme": "D:/myprojects/3pro/ag-work/display-profile/README.md",
+      "files": [
+        "D:/myprojects/3pro/ag-work/display-profile/generate_display_override.py",
+        "D:/myprojects/3pro/ag-work/display-profile/iceland-newsyslog.conf"
+      ]
+    },
+    "power_sensors": {
+      "priority": "P1/P2",
+      "readme": "D:/myprojects/3pro/ag-work/power-sensors/README.md",
+      "headers": [
+        "D:/myprojects/3pro/ag-work/power-sensors/psci/sm8850p_psci_policy.h",
+        "D:/myprojects/3pro/ag-work/power-sensors/gpu-idle/a840_slumber_policy.h",
+        "D:/myprojects/3pro/ag-work/power-sensors/sensors/IcelandSensorsBridge.h",
+        "D:/myprojects/3pro/ag-work/power-sensors/rotated/AutoRotatePolicy.h"
+      ]
+    },
+    "abi_probe": {
+      "priority": "P0/P1",
+      "build_script": "D:/myprojects/3pro/ag-work/abi-probe/build_abi_probe_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/abi-probe/README.md",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/abi-probe/install/usr/local/bin/iceland-abi-probe",
+          "install_target": "/usr/local/bin/iceland-abi-probe",
+          "identifier": "org.unixnu.iceland.abi-probe",
+          "filetype": 2,
+          "bytes": 40720,
+          "page_size": 4096,
+          "code_pages": 9,
+          "sha256": "e95fc6c07d1c1539c2b22a5d3baf2685a5c5cbcb6e6f06654c6ccc5160803798",
+          "cdhash": "0a2f0318011d4d1903981877b0a7c93625e3e866",
+          "entitlements": []
+        }
+      ]
+    },
+    "doctor": {
+      "priority": "P0/P1",
+      "build_script": "D:/myprojects/3pro/ag-work/doctor/build_doctor_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/doctor/README.md",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/doctor/install/usr/local/bin/iceland-doctor",
+          "install_target": "/usr/local/bin/iceland-doctor",
+          "identifier": "org.unixnu.iceland.doctor",
+          "filetype": 2,
+          "bytes": 58064,
+          "page_size": 4096,
+          "code_pages": 13,
+          "sha256": "3b060b2af8a3137c2263cfa63fa7c3384a3b58b8e2c06df3503b41264ec4e61d",
+          "cdhash": "db3d810685e0aa45d350ef957342e4559d6b0c2d",
+          "entitlements": []
+        }
+      ]
+    },
+    "thermald": {
+      "priority": "P1",
+      "build_script": "D:/myprojects/3pro/ag-work/thermald/build_thermald_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/thermald/README.md",
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/thermald/install/usr/local/libexec/iceland-thermald",
+          "install_target": "/usr/local/libexec/iceland-thermald",
+          "identifier": "org.unixnu.iceland.thermald",
+          "filetype": 2,
+          "bytes": 58640,
+          "page_size": 4096,
+          "code_pages": 13,
+          "sha256": "ad7bfd1c705b1055e050c051dee3b81304a7587111c2a8ef800d1b2545bdce43",
+          "cdhash": "10312b38fbd95e216a13d6b0dc1b59c88a6bd61a",
+          "entitlements": []
+        }
+      ]
+    },
+    "charge_guard": {
+      "priority": "P1",
+      "readme": "D:/myprojects/3pro/ag-work/charge-guard/README.md",
+      "headers": [
+        "D:/myprojects/3pro/ag-work/charge-guard/IcelandChargeEnvelope.h"
+      ]
+    },
+    "sched_upgrade": {
+      "priority": "P0/P1",
+      "readme": "D:/myprojects/3pro/ag-work/sched-upgrade/README.md",
+      "headers": [
+        "D:/myprojects/3pro/ag-work/sched-upgrade/IcelandCpuPeltGovernor.h",
+        "D:/myprojects/3pro/ag-work/sched-upgrade/IcelandA840DcvsGovernor.h",
+        "D:/myprojects/3pro/ag-work/sched-upgrade/IcelandA840RingPreempt.h",
+        "D:/myprojects/3pro/ag-work/sched-upgrade/IcelandSm8850Llcc.h"
+      ],
+      "patches": [
+        "D:/myprojects/3pro/ag-work/sched-upgrade/patches/0001-iceland-dts-cluster-type-and-edge.patch",
+        "D:/myprojects/3pro/ag-work/sched-upgrade/patches/0002-arm64-inner-shareable-normal-memory.patch",
+        "D:/myprojects/3pro/ag-work/sched-upgrade/patches/0003-arm64-range-tlbi-bcm2837.patch"
+      ]
+    },
+    "phase_b": {
+      "priority": "P1",
+      "va_double_compressor": {
+        "readme": "D:/myprojects/3pro/ag-work/phase-b/va-double-compressor/README.md",
+        "header": "D:/myprojects/3pro/ag-work/phase-b/va-double-compressor/iceland_arm_vm_layout.h",
+        "patches": [
+          "D:/myprojects/3pro/ag-work/phase-b/va-double-compressor/patches/0001-xnu-12377-link-kernel-at-bottom-39bit-va.patch"
+        ]
+      },
+      "system_hardening": {
+        "readme": "D:/myprojects/3pro/ag-work/phase-b/system-hardening/README.md",
+        "headers": [
+          "D:/myprojects/3pro/ag-work/phase-b/system-hardening/IcelandSleepHardening.h",
+          "D:/myprojects/3pro/ag-work/phase-b/system-hardening/IcelandInputStoragePolicy.h",
+          "D:/myprojects/3pro/ag-work/phase-b/system-hardening/IcelandNetKeystorePolicy.h"
+        ]
+      }
+    },
+    "virt": {
+      "priority": "P1/P2",
+      "build_script": "D:/myprojects/3pro/ag-work/virt/build_virt_probe_wsl.sh",
+      "readme": "D:/myprojects/3pro/ag-work/virt/README.md",
+      "headers": [
+        "D:/myprojects/3pro/ag-work/virt/IcelandGunyahAbi.h",
+        "D:/myprojects/3pro/ag-work/virt/IcelandGunyahVmPolicy.h"
+      ],
+      "patches": [
+        "D:/myprojects/3pro/ag-work/virt/patches/0001-darwinboot-gunyah-rm-fdt-to-adt.patch",
+        "D:/myprojects/3pro/ag-work/virt/patches/0002-xnu-12377-cpm-contiguous-memory-entry.patch",
+        "D:/myprojects/3pro/ag-work/virt/patches/0003-xnu-12377-sched-runnable-cpu.patch"
+      ],
+      "binaries": [
+        {
+          "wsl_path": "~/unixnu-opd2513/ag-work/virt/install/usr/local/bin/iceland-virt-probe",
+          "install_target": "/usr/local/bin/iceland-virt-probe",
+          "identifier": "org.unixnu.iceland.virt-probe",
+          "filetype": 2,
+          "bytes": 57792,
+          "page_size": 4096,
+          "code_pages": 13,
+          "sha256": "5ba590525d9e41a6f00b7f477b4a4a1990fbb5c7e9b4c1c0eb219fc5a64948e9",
+          "cdhash": "f1b14e8d61d4cd2816c7de3139825c764e978aa4",
+          "entitlements": []
+        }
+      ]
+    },
+    "reviews": [
+      "D:/myprojects/3pro/ag-work/reviews/2026-12-31-codex-pac-and-aruona-turnipmetal.md",
+      "D:/myprojects/3pro/ag-work/reviews/2026-12-31-bootb-256g-and-ram-usb-audit.md",
+      "D:/myprojects/3pro/ag-work/reviews/2026-12-31-cpu-gpu-sched-and-llcc-audit.md",
+      "D:/myprojects/3pro/ag-work/reviews/2026-12-31-codex-prerelease-audit.md",
+      "D:/myprojects/3pro/ag-work/reviews/2026-12-31-2pro-v120-audit-and-adoption-plan.md",
+      "D:/myprojects/3pro/ag-work/reviews/2026-12-31-nativemetal-vs-turnipmetal-audit.md"
+    ]
+  }
+}

@@ -1,0 +1,260 @@
+diff --git a/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c b/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c
+index fb997cedf15c6d9957dd0a5dc0f698dc69000e45..65e35cc898d4b94f954961fee23143a48f05e6be 100644
+--- a/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c
++++ b/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c
+@@ -224,17 +224,35 @@ PublishInitrd (
+   UINT64      End;
+   EFI_HANDLE  Handle;
+ 
++#ifdef OPD2513_UFS_AUTOREBOOT
++  // Iceland BootShim publishes the packed image in UEFI_FD_Reserved.
++  // Accept only spans wholly inside a reserved kernel RAM bank.
++  CONST UINT64 *Mailbox = (CONST UINT64 *)(UINTN)0xC6C00010ULL;
++#else
+   CONST UINT64 *Mailbox = (CONST UINT64 *)(UINTN)0xA70FF000ULL;
++#endif
+ 
+   if ((Mailbox[0] == 0x314B44524E584E55ULL) && (Mailbox[1] != 0) &&
+       (Mailbox[2] >= PACKED_HEADER_SIZE) && (Mailbox[2] <= 256ULL * 1024 * 1024) &&
+       (Mailbox[1] <= MAX_UINT64 - Mailbox[2]) &&
++#ifdef OPD2513_UFS_AUTOREBOOT
++      ((Mailbox[1] & 4095) == 0) && ((Mailbox[2] & 4095) == 0) &&
++      (Mailbox[2] <= 0x06000000ULL) &&
++      (((Mailbox[1] >= 0x82800000ULL) && (Mailbox[1] + Mailbox[2] <= 0x8AA00000ULL)) ||
++       ((Mailbox[1] >= 0xC7800000ULL) && (Mailbox[1] + Mailbox[2] <= 0xD7800000ULL))) &&
++#endif
+       (CompareMem ((CONST VOID *)(UINTN)Mailbox[1], "UNXNFAT1", 8) == 0))
+   {
+     Start = Mailbox[1];
+     End   = Mailbox[1] + Mailbox[2];
+     DEBUG ((DEBUG_ERROR, "UNIXNURAMDISK: using embedded payload mailbox 0x%lx-0x%lx\n", Start, End));
+   } else {
++#ifdef OPD2513_UFS_AUTOREBOOT
++    if (Fdt == NULL) {
++      DEBUG ((DEBUG_ERROR, "ICELAND: rejected embedded RAM payload\n"));
++      return;
++    }
++#endif
+     Chosen = FdtPathOffset (Fdt, "/chosen");
+     StartProp = (Chosen >= 0) ? FdtGetProp (Fdt, Chosen, "linux,initrd-start", &StartLength) : NULL;
+     EndProp   = (Chosen >= 0) ? FdtGetProp (Fdt, Chosen, "linux,initrd-end", &EndLength) : NULL;
+@@ -331,6 +349,12 @@ UniXNURamDiskDxeEntry (
+   EFI_HOB_GUID_TYPE  *Hob;
+   UINT64             Dtb;
+ 
++#ifdef OPD2513_UFS_AUTOREBOOT
++  if (*(CONST volatile UINT64 *)(UINTN)0xC6C00010ULL == 0x314B44524E584E55ULL) {
++    PublishInitrd (NULL);
++    return EFI_SUCCESS;
++  }
++#endif
+   Hob = GetFirstGuidHob (&mEntryArgHobGuid);
+   if (Hob == NULL) {
+     DEBUG ((DEBUG_ERROR, "UNIXNURAMDISK: no entry argument HOB\n"));
+diff --git a/scripts/linux/prepare-xnu.py b/scripts/linux/prepare-xnu.py
+index efef7a6d84b55e89c3a5a59e1f7053ae5bb1aab5..40c289854d8107b4944ea6d435e98b8dc28cacf8 100755
+--- a/scripts/linux/prepare-xnu.py
++++ b/scripts/linux/prepare-xnu.py
+@@ -9,6 +9,7 @@
+ Each rewrite checks whether it is still needed, so both modes can run on every build.
+ """
+ from pathlib import Path
++import os
+ import shutil
+ import subprocess
+ import sys
+@@ -109,7 +110,10 @@ def build_cc_kext():
+     # kernel headers (Kernel.framework); inttypes.h, stdio.h and gethostuuid.h come from Libc and Libsyscall, as they
+     # do from an SDK's usr/include.
+     out = FAKEROOT / 'usr/local/lib/kernel/libcc_kext.a'
+-    if out.is_file():
++    arch = os.environ.get('UNIXNU_XNU_ARCH', 'arm64')
++    target = arch + '-apple-ios' + os.environ.get('UNIXNU_IOS_VERSION', '17.0')
++    stamp = out.with_suffix('.target')
++    if out.is_file() and stamp.is_file() and stamp.read_text().strip() == target:
+         return
+     src = ROOT / '.cache/linux'
+     fetch(src / 'llvm-project', 'https://github.com/llvm/llvm-project', LLVM_COMMIT,
+@@ -120,13 +124,14 @@ def build_cc_kext():
+     objects.mkdir(parents=True, exist_ok=True)
+     out.parent.mkdir(parents=True, exist_ok=True)
+     for name in PROFILE_SOURCES:
+-        subprocess.run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-arch', 'arm64', '-isysroot', FAKEROOT,
++        subprocess.run(['xcrun', 'clang', '-target', target, '-arch', arch, '-isysroot', FAKEROOT,
+                         '-mkernel', '-DKERNEL_USE', '-O3', '-fPIC', '-w',
+                         '-I', rt / 'include', '-I', FAKEROOT / 'System/Library/Frameworks/Kernel.framework/Headers',
+                         '-idirafter', src / 'Libc/include', '-idirafter', XNU / 'libsyscall/wrappers',
+                         '-c', rt / f'lib/profile/{name}.c', '-o', objects / f'{name}.o'], check=True)
+     subprocess.run(['xcrun', 'libtool', '-static', '-o', out, *(objects / f'{n}.o' for n in PROFILE_SOURCES)],
+                    check=True)
++    stamp.write_text(target)
+     info(f'libcc_kext.a: {out}')
+ 
+ 
+diff --git a/scripts/unixnu/kernel.py b/scripts/unixnu/kernel.py
+index 43e7a3dc4329cf656289bf750b5cd58918c81303..739caaf3af2a8217051cd10f73c500761ae0cbec 100644
+--- a/scripts/unixnu/kernel.py
++++ b/scripts/unixnu/kernel.py
+@@ -107,12 +107,19 @@ def linux_env(ctx):
+     """
+     toolchain = Path(os.environ.get('UNIXNU_TOOLCHAIN', '/opt/unixnu-linux'))
+     clt, xctoolchain = toolchain / 'CommandLineTools/usr', toolchain / 'XcodeDefault.xctoolchain/usr'
++    # Prefer project-local shims when installed. XNU MakeInc.cmd otherwise
++    # hard-codes /usr/bin paths even if the tools are already on PATH.
++    shim_dir = toolchain / 'bin'
++    make_tools = {'XCRUN': 'xcrun', 'HOST_CODESIGN': 'codesign', 'PLUTIL': 'plutil'}
++    local = all(os.access(shim_dir / name, os.X_OK) for name in make_tools.values())
++    if not local:
++        shim_dir = Path('/usr/bin')
+     for path in (toolchain / 'llvm/bin/clang', clt / 'bin/ld', clt / 'bin/xnu-host-cc', clt / 'libexec/migcom',
+-                 xctoolchain / 'bin/iig', Path('/usr/bin/xcrun'), toolchain / 'bin/lzfse'):
++                 xctoolchain / 'bin/iig', shim_dir / 'xcrun', toolchain / 'bin/lzfse'):
+         if not path.exists():
+             raise Error(f'{path} missing; run "sudo scripts/linux/setup-toolchain.py {toolchain}"')
+     fakeroot = ctx.tree / '.cache/fakeroot'
+-    return {'PATH': os.pathsep.join([str(clt / 'bin'), str(toolchain / 'bin'), os.environ.get('PATH', '')]),
++    env = {'PATH': os.pathsep.join([str(clt / 'bin'), str(toolchain / 'bin'), os.environ.get('PATH', '')]),
+             'LC_ALL': 'C', 'CLT_PREFIX': str(clt), 'XCTOOLCHAIN_PREFIX': str(xctoolchain),
+             'XNU_TOOLCHAIN_BIN': f'{clt / "bin"} {xctoolchain / "bin"}',
+             'UNIXNU_SDKROOT': str(fakeroot), 'UNIXNU_SDK_VERSION': '17.0',
+@@ -120,6 +127,22 @@ def linux_env(ctx):
+             'CROSS_CLANG': str(toolchain / 'llvm/bin/clang'), 'DARWIN_TRIPLE': 'arm64-apple-ios17.0',
+             'CROSS_EXTRA_FLAGS': '-mllvm -disable-atexit-based-global-dtor-lowering',
+             'CCC_OVERRIDE_OPTIONS': '# +-Wno-missing-designated-field-initializers +-Wno-unused-but-set-global'}
++    if local:
++        overrides = ' '.join(f'{key}={shim_dir / name}' for key, name in make_tools.items())
++        env['MAKEFLAGS'] = (os.environ.get('MAKEFLAGS', '') + ' ' + overrides).strip()
++    if ctx.board.get('os', {}).get('target') == 'macosx' and ctx.board.get('board', {}).get('name') == 'iceland':
++        # The macOS profile uses an iOS-platform kernel. Let each build phase
++        # supply its deployment version instead of forcing a macOS platform.
++        env['DARWIN_TRIPLE'] = 'arm64e-apple-ios'
++        # Match the wrapper's architecture macros in the integrated assembler
++        # too. Context switch assembly saves/restores DIT on this target.
++        env['CROSS_EXTRA_FLAGS'] = (
++            '-march=armv8.5-a -fptrauth-function-pointer-type-discrimination '
++            '-mllvm -unixnu-arm64e-kernel-abi '
++            '-mllvm -disable-atexit-based-global-dtor-lowering '
++            '-D__ARM_ARCH_8_2__=1 -D__ARM_ARCH_8_3__=1 -D__ARM_ARCH_8_4__=1 -D__ARM_ARCH_8_5__=1')
++        env['MAKEFLAGS'] = (env.get('MAKEFLAGS', '') + ' --output-sync=target').strip()
++    return env
+ 
+ 
+ def archive_plan(ctx):
+@@ -252,7 +275,15 @@ def preflight(ctx):
+ 
+ 
+ def adreno_abi_sha256(ctx):
+-    header = ctx.tree / 'drivers/Adreno740/NativeAdrenoABI.h'
++    directory = ctx.tree / 'drivers/Adreno740'
++    if ctx.board.get('board', {}).get('name') == 'iceland':
++        # Match build-iceland-adreno840.py's locate() exactly. Its shared
++        # queue ABI lives outside the generated tree on a local checkout.
++        if not directory.exists():
++            directory = ctx.device.parent / 'UniXNU/drivers/Adreno740'
++        if not (directory / 'NativeAdrenoABI.h').is_file():
++            raise Error(f'iceland Adreno ABI missing from {directory}')
++    header = directory / 'NativeAdrenoABI.h'
+     return sha256_file(header) if header.is_file() else None
+ 
+ 
+@@ -301,7 +332,7 @@ def build(ctx, modules):
+     framework = ctx.tree / '.cache/fakeroot/System/Library/Frameworks/Kernel.framework/Versions/A'
+     headers_ready = any((framework / directory / 'kern/clock.h').is_file()
+                         for directory in ('Headers', 'PrivateHeaders'))
+-    if not record.is_file() or not headers_ready:
++    if not record.is_file() or not headers_ready or not (obj_dir / 'link.filelist').is_file():
+         # The archive builders and the boot progress layer read compile records of the XNU build, which only an earlier
+         # pass leaves behind. A first build from scratch therefore runs one pass without them; XNU_BOOTSTRAP makes it
+         # skip the archive checks and link without the archives, so it stops at the link and only the records are
+diff --git a/scripts/unixnu/userdata.py b/scripts/unixnu/userdata.py
+index 9a4f34a5ad46bc1e482acc34e85e7e3dd86f9c47..170dfe2c9e9931422a80a1e5a733d820d0b87ad5 100644
+--- a/scripts/unixnu/userdata.py
++++ b/scripts/unixnu/userdata.py
+@@ -28,6 +28,7 @@ import plistlib
+ import re
+ import struct
+ import subprocess
++import tempfile
+ from pathlib import Path
+ 
+ from . import udif
+@@ -82,6 +83,16 @@ def disk_blocks(dmg, size):
+         subprocess.run(['hdiutil', 'detach', device], capture_output=True)
+ 
+ 
++@contextlib.contextmanager
++def staged_image(image):
++    """Publish only after all blocks and the completed header are verified."""
++    with tempfile.TemporaryDirectory(dir=image.parent, prefix='.userdata-') as directory:
++        staged = Path(directory) / image.name
++        with staged.open('wb') as target:
++            yield target
++        staged.replace(image)
++
++
+ def build(ctx, dry_run=False):
+     log('userdata payload')
+     spec = ctx.board.get('userdata')
+@@ -103,6 +114,9 @@ def build(ctx, dry_run=False):
+         windows.append(window)
+     if not windows:
+         raise Error('[userdata] windows selects no disk image; the OS profile defines them')
++    iceland = ctx.board.get('board', {}).get('name') == 'iceland'
++    if iceland and [w['name'] for w in windows] != ['OS', 'SystemOS', 'App']:
++        raise Error('iceland requires OS, SystemOS and App in storage driver order')
+     if dry_run:
+         for window in windows:
+             name, size, _ = source.info(window['component'])
+@@ -134,12 +148,23 @@ def build(ctx, dry_run=False):
+     log(f'userdata: image {total} bytes ({total / 2**30:.2f} GiB) in a partition of {capacity} bytes')
+     if total > capacity:
+         raise Error('the image is larger than the userdata partition')
++    if iceland:
++        # Match IcelandSourceStorage.cpp. Android userdata is never the
++        # destination. The configured geometry is only an offline estimate.
++        if spec.get('lba_bytes') != 4096 or ctx.board['payload']['runtime']['data_gib'] != 192:
++            raise Error('iceland storage requires 4 KiB sectors and 192 GiB Data')
++        pages = 192 * 262144
++        overlay = pages + 1 + (pages + 32767) // 32768
++        if total + (overlay + 16384) * 4096 > capacity or capacity < 209 * 2**30:
++            raise Error('iceland: insufficient unixnu space for system and persistent Data')
++        if any(not size or size % 512 for _, _, size in layout):
++            raise Error('iceland: invalid disk image size')
+     for name, dmg in sources:
+         log(f'userdata: {name} from {dmg.name}')
+     out, image, report = paths(ctx)
+     out.mkdir(parents=True, exist_ok=True)
+     entries = []
+-    with image.open('wb') as target:
++    with staged_image(image) as target:
+         target.truncate(total)
+         for (name, offset, size), (_, dmg) in zip(layout, sources):
+             digest = hashlib.sha256()
+@@ -152,6 +177,8 @@ def build(ctx, dry_run=False):
+                     done += len(data)
+             if done != size:
+                 raise Error(f'{dmg.name}: {done} bytes of raw disk, expected {size}')
++            if iceland and digest.hexdigest() != ctx.board['root'][name.lower() + '_image_sha256']:
++                raise Error(f'iceland: {name} raw disk SHA-256 differs from the OS profile')
+             entries.append((name, offset, size, digest.digest()))
+             log(f'userdata: {name} {size} bytes at {offset:#x} sha256 {digest.hexdigest()}')
+         object_entries = []
+@@ -177,9 +204,16 @@ def build(ctx, dry_run=False):
+     data = {'image_bytes': total, 'image_sha256': sha256_file(image), 'manifest_sha256': hashlib.sha256(bytes(header)).hexdigest(),
+             'windows': [{'name': n, 'offset': o, 'size': s, 'sha256': d.hex()} for n, o, s, d in entries],
+             'objects': [{'name': n, 'offset': o, 'size': s, 'sha256': d.hex()} for n, o, s, d in object_entries],
+-            'userdata_bytes': capacity, 'flash_command': f'fastboot flash userdata {image}',
++            'userdata_bytes': capacity,
+             'source': 'remote' if source.remote else 'local', 'hardware_tested': False}
++    if iceland:
++        data.update(required_partition='unixnu', partition_verified=False)
++    else:
++        data['flash_command'] = f'fastboot flash userdata {image}'
+     report.write_text(json.dumps(data, indent=2) + '\n')
+     log(f'userdata: {image}')
+-    log(f'flash it yourself with: {data["flash_command"]}')
++    if iceland:
++        log('iceland: offline image only. Dedicated unixnu partition unverified. Never write to Android userdata.')
++    else:
++        log(f'flash it yourself with: {data["flash_command"]}')
+     return image

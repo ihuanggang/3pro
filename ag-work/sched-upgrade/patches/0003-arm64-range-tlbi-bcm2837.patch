@@ -1,0 +1,21 @@
+Subject: [PATCH 3/3] arm64: enable FEAT_TLBIRANGE (__ARM_RANGE_TLBI__) on BCM2837
+
+Qualcomm SM8850P (Oryon V3) implements ARMv8.4 FEAT_TLBIRANGE. Without
+__ARM_RANGE_TLBI__ in BCM2837.h, unmapping > 1 MiB drops the entire ASID
+TLB and madvise() clears reference bits page-by-page.
+
+Isolated reference patch for Codex intake against UniXNU xnu-12377
+(applied after bcm2837-machine-config.patch).
+
+diff --git a/pexpert/pexpert/arm64/BCM2837.h b/pexpert/pexpert/arm64/BCM2837.h
+--- a/pexpert/pexpert/arm64/BCM2837.h
++++ b/pexpert/pexpert/arm64/BCM2837.h
+@@ -15,6 +15,7 @@
+ #define __ARM_VFP__               4
+ #define __ARM_COHERENT_CACHE__    1
+ #define __ARM_DEBUG__             7
+ #define __ARM64_PMAP_SUBPAGE_L1__ 1
++#define __ARM_RANGE_TLBI__        1
+ 
+ #ifndef ASSEMBLER
+ #define PLATFORM_PANIC_LOG_DISABLED

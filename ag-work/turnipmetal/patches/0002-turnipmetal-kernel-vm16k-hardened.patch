@@ -1,0 +1,45 @@
+--- a/kernel/GpuCache.cpp
++++ b/kernel/GpuCache.cpp
+@@ -11,8 +11,9 @@
+ {
+     uint64_t tcr;
+     __asm__ volatile("mrs %0, tcr_el1" : "=r"(tcr));
+-    /* TG0 and TG1: 4 KiB. */
+-    return PAGE_SIZE==GpuPageSize && vm_map_page_size(kernel_map)==int(GpuPageSize) && ((tcr>>14)&3)==0 && ((tcr>>30)&3)==2;
++    /* HW granule TG0=0/TG1=2 (4 KiB), allowing both 4K and VM16K logical kernel page sizes (OPD2513). */
++    return (PAGE_SIZE==GpuPageSize || PAGE_SIZE==16384) && vm_map_page_size(kernel_map)==int(PAGE_SIZE) &&
++        ((tcr>>14)&3)==0 && ((tcr>>30)&3)==2;
+ }
+ 
+ IOReturn GpuCacheMaintain(void *mapping,size_t bytes,GpuCacheOperation op)
+@@ -41,11 +42,24 @@
+ 
+ IOReturn GpuCacheSetWriteCombined(const GpuSpan *spans,size_t count,bool write_combined)
+ {
+-    /* All of them first: a physically contiguous run can cross a hole in DRAM. */
+-    for(size_t i=0;i<count;++i)
+-        for(uint64_t at=0;at<spans[i].bytes;at+=GpuPageSize)if(!pmap_valid_address(spans[i].physical+at))return kIOReturnBadArgument;
+-    for(size_t i=0;i<count;++i)
+-        for(uint64_t at=0;at<spans[i].bytes;at+=GpuPageSize)
+-            pmap_set_cache_attributes(ppnum_t((spans[i].physical+at)/GpuPageSize),write_combined?VM_WIMG_WCOMB:VM_WIMG_USE_DEFAULT);
++    /*
++     * Hardened VM16K cache attribute guard (OPD2513):
++     * pmap_set_cache_attributes indexes physical pages in PAGE_SIZE units (16 KiB under VM16K).
++     * NEVER round sub-PAGE_SIZE spans outward, which would flip adjacent 4 KiB non-GPU pages to WC.
++     * Require strict PAGE_SIZE alignment and non-overflowing bounds, and validate every page first.
++     */
++    const uint64_t page=PAGE_SIZE;
++    if(count && !spans)return kIOReturnBadArgument;
++    for(size_t i=0;i<count;++i) {
++        if(spans[i].bytes==0)continue;
++        if((spans[i].physical&(page-1))!=0 || (spans[i].bytes&(page-1))!=0)return kIOReturnBadArgument;
++        if(spans[i].bytes>UINT64_MAX-spans[i].physical)return kIOReturnBadArgument;
++        for(uint64_t at=0;at<spans[i].bytes;at+=page)
++            if(!pmap_valid_address(spans[i].physical+at))return kIOReturnBadArgument;
++    }
++    for(size_t i=0;i<count;++i) {
++        for(uint64_t at=0;at<spans[i].bytes;at+=page)
++            pmap_set_cache_attributes(ppnum_t((spans[i].physical+at)/page),write_combined?VM_WIMG_WCOMB:VM_WIMG_USE_DEFAULT);
++    }
+     return kIOReturnSuccess;
+ }
